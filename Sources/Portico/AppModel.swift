@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
     @Published var showLog = false
     @Published var showSupport = false
     @Published var showCompatibility = false
+    @Published var showCAWorkspace = false
+    @Published var caSetup: CAWorkflow?
     @Published var hardware: MacHardware?
     @Published var supportReport = ""
     @Published var logText = ""
@@ -142,12 +144,14 @@ final class AppModel: ObservableObject {
         panel.allowedContentTypes = portable ? [UTType(filenameExtension: "exe")!] : [UTType(filenameExtension: "exe")!, UTType(filenameExtension: "msi")!]
         return panel.runModal() == .OK ? panel.url : nil
     }
-    func addApp(name: String, portable: Bool) {
+    func addApp(name: String, portable: Bool, workflow: CAWorkflow? = nil) {
+        guard workflow == nil || workflow?.allowsWindowsTrial == true else { return }
         guard !storageFailed, !storageLoading, !preferredRuntime.isEmpty else { showRuntime = true; return }
         guard let source = chooseWindowsFile(portable: portable) else { return }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var profile = AppProfile(name: cleanName.isEmpty ? source.deletingPathExtension().lastPathComponent : cleanName, runtimePath: preferredRuntime)
         profile.notes = profile.name.lowercased().contains("tally") ? "Test with copied company data before moving your daily work. Check printing, exports, add-ons and any signature token." : "Compatibility depends on the Windows app and its dependencies."
+        if let workflow { profile.notes = workflow.trialNotes }
         profiles.append(profile); selectedID = profile.id
         guard save() else { profiles.removeAll { $0.id == profile.id }; selectedID = activeProfiles.first?.id; return }
         showAdd = false

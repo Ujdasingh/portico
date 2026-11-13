@@ -2,7 +2,7 @@
 
 A native macOS workspace for Windows business applications, powered by Wine.
 
-Portico manages installation, launch settings, separate Windows environments, local logs, and recovery snapshots. TallyPrime is the first tested application family. **Version 0.5 is a development preview, not a certified production accounting environment.**
+Portico manages installation, launch settings, separate Windows environments, local logs, and recovery snapshots. TallyPrime is the first tested application family. **Version 0.6 is a development preview, not a certified production accounting environment.**
 
 ## Features
 
@@ -82,3 +82,7 @@ Copyright reserved. Public source visibility does not grant a licence to copy, m
 ## Native Mac interface
 
 Search filters both the sidebar and All Apps, with a clear no-results state. App-specific confirmations retain their original target, and switching apps clears stale backup and executable details while loading. Use the toolbar to add an app, open runtime settings or inspect the session log. App pages keep **Open** prominent, with common tools and backups below. Expand **Launch Settings** for the executable/runtime and **Manage App** for uninstall or permanent deletion. The interface follows macOS appearance and accent colors while retaining installed apps’ original icons.
+
+## CA & Government Tools
+
+Open **CA & Government Tools** in the sidebar for ITR, GST, Protean RPU/FVU, Excel utilities and MCA/DSC workflows. ITR and GST provide guided setup in separate trial environments; other workflows identify Java, Office or native signing requirements. Official links and pre-use checks are included. No government utility or signing workflow is verified in Portico yet. See [scope and sources](docs/CA-WORKFLOWS.md).

@@ -4,11 +4,18 @@ import PorticoCore
 struct AddAppView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
-    @State private var name = ""
+    let workflow: CAWorkflow?
+    @State private var acknowledgedTrial = false
+    @State private var name: String
+    init(workflow: CAWorkflow? = nil) { self.workflow = workflow; _name = State(initialValue: workflow?.name ?? "") }
     @State private var portable = false
     var body: some View {
         VStack(alignment: .leading, spacing: 23) {
             HStack { AppTile(name: name.isEmpty ? "App" : name, size: 54); VStack(alignment: .leading, spacing: 6) { Text("Add a Windows app").font(.system(size: 23, weight: .semibold, design: .rounded)); Text("A new environment. A place in your library.").font(.system(size: 12)).foregroundStyle(Palette.muted) }; Spacer() }
+            if let workflow {
+                Text(workflow.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("I’ll test with dummy data in a separate environment first.", isOn: $acknowledgedTrial).font(.callout)
+            }
             VStack(alignment: .leading, spacing: 9) { Text("App name").font(.system(size: 12, weight: .medium)); TextField("For example, TallyPrime", text: $name).textFieldStyle(.roundedBorder).controlSize(.large) }
             VStack(alignment: .leading, spacing: 9) {
                 Text("How would you like to add it?").font(.system(size: 12, weight: .medium))
@@ -22,7 +29,7 @@ struct AddAppView: View {
             }
             Text("Windows applications can access files your Mac account can access. A Wine environment is not a security sandbox.").font(.system(size: 11)).foregroundStyle(Palette.muted).lineSpacing(3)
             Divider()
-            HStack { Link("Official TallyPrime download ↗", destination: URL(string: "https://tallysolutions.com/download/")!).font(.system(size: 11)); Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.bordered); Button(model.runtimes.isEmpty ? "Set up runtime" : "Choose file…") { if model.runtimes.isEmpty { dismiss(); model.showRuntime = true } else { model.addApp(name: name, portable: portable) } }.buttonStyle(.borderedProminent) }
+            HStack { Link(workflow == nil ? "Official TallyPrime download ↗" : "Official utility download ↗", destination: workflow?.source ?? URL(string: "https://tallysolutions.com/download/")!).font(.system(size: 11)); Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.bordered); Button(model.runtimes.isEmpty ? "Set up runtime" : "Choose file…") { if model.runtimes.isEmpty { dismiss(); model.showRuntime = true } else { model.addApp(name: name, portable: portable, workflow: workflow) } }.buttonStyle(.borderedProminent).disabled(workflow != nil && !acknowledgedTrial) }
         }.padding(30).frame(width: 570).background(Palette.canvas)
     }
 }

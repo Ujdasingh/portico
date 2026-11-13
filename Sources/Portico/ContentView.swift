@@ -43,7 +43,8 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $model.showCompatibility) { CompatibilityView().environmentObject(model) }
-        .sheet(isPresented: $model.showAdd) { AddAppView().environmentObject(model) }
+        .sheet(isPresented: $model.showCAWorkspace, onDismiss: { if model.caSetup != nil { model.showAdd = true } }) { CAWorkspaceView().environmentObject(model) }
+        .sheet(isPresented: $model.showAdd, onDismiss: { model.caSetup = nil }) { AddAppView(workflow: model.caSetup).environmentObject(model) }
         .sheet(isPresented: $model.showRuntime) { RuntimeView().environmentObject(model) }
         .sheet(isPresented: $model.showSupport) { SupportReportView().environmentObject(model) }
         .sheet(isPresented: $model.showLog) { LogView().environmentObject(model) }
@@ -108,6 +109,7 @@ struct ContentView: View {
             )) {
                 Section("Library") {
                     Label("All Apps", systemImage: "square.grid.2x2").tag(SidebarItem.allApps)
+                    Button { model.showCAWorkspace = true } label: { Label("CA & Government Tools", systemImage: "building.columns") }.buttonStyle(.plain)
                     Button { model.openCompatibility() } label: { Label("This Mac & Compatibility", systemImage: "laptopcomputer") }.buttonStyle(.plain)
 
                 }

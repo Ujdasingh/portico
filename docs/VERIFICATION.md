@@ -113,3 +113,10 @@ Design references: [Apple sidebars](https://developer.apple.com/design/human-int
 - Release build and ad hoc signature verification passed. All 30 existing core tests passed; these do not automatically cover SwiftUI selection races. Manual checks covered overview search/clear, sheet Escape, target-named deletion confirmation (cancelled), app selection and disclosure reset in dark appearance.
 - Installed 0.5.1 in Applications with a rollback bundle. Library metadata checksum remained identical through installation and UI verification. No Tally launch, stop, configuration, licence or data operation was performed.
 - Developer ID/notarization, runtime distribution clearance and the broader acceptance matrix remain release gates.
+
+## 0.6.0 CA workspace — 13 November 2026
+
+- Added six researched CA workflow guides with official links, prerequisite checks and honest unverified status. Only ITR and GST expose separate Wine trial setup; Java, Office and signing workflows do not. No runtime settings or library schema changes.
+- All 32 tests passed, including routing boundaries, search and official-link checks. Release build and ad hoc signature verification passed. These tests do not establish compatibility with government software.
+- Installed in Applications. Manually checked light-mode layout, ITR handoff, acknowledgement gating, cancellation and FVU search/icon. No utility installer or portal signing operation was run.
+- Library metadata checksum unchanged after installation and UI verification. Tally was not launched, stopped, reconfigured or used for testing.
