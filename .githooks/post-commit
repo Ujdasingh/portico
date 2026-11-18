@@ -1,0 +1,4 @@
+#!/bin/sh
+# Private handoff export; failures never alter the commit.
+repo=$(git rev-parse --show-toplevel) || exit 0
+python3 "$repo/scripts/sync-handoff.py" || printf '%s\n' 'Portico handoff sync failed. Run scripts/sync-handoff.py with Downloads access.' >&2
