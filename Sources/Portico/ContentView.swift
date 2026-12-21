@@ -10,11 +10,12 @@ struct ContentView: View {
     @State private var confirmStop: AppProfile?
     @State private var confirmUninstall: AppProfile?
     @State private var confirmDelete: AppProfile?
+    @State private var confirmGatewayFix: AppProfile?
 
     var body: some View {
         NavigationSplitView {
             sidebar
-                .navigationSplitViewColumnWidth(min: 210, ideal: 245, max: 300)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 225, max: 280)
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -28,7 +29,7 @@ struct ContentView: View {
                         }.padding(14).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                     }
                     if let profile = model.selected { detail(profile).id(profile.id) } else { welcome }
-                }.padding(28).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+                }.padding(24).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
             }
             .background(Palette.canvas)
             .navigationTitle(model.selected?.name ?? "Library")
@@ -68,6 +69,16 @@ struct ContentView: View {
             Button("Restore") { model.restore(target.profile, snapshot: target.snapshot); confirmRestore = nil }
             Button("Cancel", role: .cancel) { confirmRestore = nil }
         } message: { _ in Text("Portico will preserve the current environment in a separate folder before replacing it. External data files are not included.") }
+        .alert("Switch Tally Gateway Server to localhost?", isPresented: Binding(get: { confirmGatewayFix != nil }, set: { if !$0 { confirmGatewayFix = nil } }), presenting: confirmGatewayFix) { target in
+            Button("Back up tally.ini and update") { model.fixTallyGatewayHost(target); confirmGatewayFix = nil }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            if let issue = model.networkReport?.tallyGatewayIssue {
+                Text("Portico will save a backup copy of tally.ini and change only `Tally Gateway Server=\(issue.configuredHost):\(issue.configuredPort)` to `\(issue.recommendedValue)`. No licence or company files are modified.")
+            } else {
+                Text("Portico will back up tally.ini and update only the Gateway Server host to localhost.")
+            }
+        }
         .task(id: model.selectedID) { await model.refreshDetails() }
         .disabled(model.storageFailed || model.storageLoading)
         .overlay {
@@ -117,12 +128,24 @@ struct ContentView: View {
                     ForEach(filteredProfiles) { profile in
                         HStack(spacing: 10) {
                             AppTile(name: profile.name, size: 28, executable: try? model.store.executableURL(for: profile))
+                                .onDrag { model.dragShortcutProvider(for: profile) }
+                                .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(profile.name).lineLimit(1)
                                 Text(model.operations[profile.id] != nil ? "In use" : profile.executablePath == nil ? "Setup needed" : "Installed")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                        }.padding(.vertical, 4).tag(SidebarItem.app(profile.id))
+                        }
+                        .padding(.vertical, 4)
+                        .tag(SidebarItem.app(profile.id))
+                        .contextMenu {
+                            if profile.executablePath != nil {
+                                Button("Open") { model.launch(profile) }.disabled(model.operations[profile.id] != nil)
+                                Divider()
+                                Button("Add to Dock") { model.addToDock(profile) }
+                                Button("Show Shortcut in Finder") { model.revealShortcut(profile) }
+                            }
+                        }
                     }
                     if model.activeProfiles.isEmpty { Text("Add an app to get started.").font(.callout).foregroundStyle(.secondary) }
                     else if filteredProfiles.isEmpty {
@@ -144,7 +167,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your Apps").font(.largeTitle.weight(.bold))
-                Text("Open a Windows app or add one to your library.").foregroundStyle(.secondary)
+                Text("Open a Windows app, add one to your library, or drag an app icon to your Dock.").foregroundStyle(.secondary)
             }
             if model.activeProfiles.isEmpty {
                 ContentUnavailableView {
@@ -155,16 +178,27 @@ struct ContentView: View {
                 ContentUnavailableView.search(text: search)
                 Button("Clear Search") { search = "" }
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], spacing: 16) {
                     ForEach(filteredProfiles) { profile in
                         Button { model.selectedID = profile.id } label: {
                             VStack(alignment: .leading, spacing: 14) {
                                 AppTile(name: profile.name, size: 48, executable: try? model.store.executableURL(for: profile))
-                                Text(profile.name).font(.headline).foregroundStyle(.primary)
+                                    .onDrag { model.dragShortcutProvider(for: profile) }
+                                    .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
+                                Text(profile.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
                                 Text(model.operations[profile.id] != nil ? "In use" : "View app").font(.callout).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                        }.buttonStyle(.plain)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if profile.executablePath != nil {
+                                Button("Open") { model.launch(profile) }.disabled(model.operations[profile.id] != nil)
+                                Divider()
+                                Button("Add to Dock") { model.addToDock(profile) }
+                                Button("Show Shortcut in Finder") { model.revealShortcut(profile) }
+                            }
+                        }
                     }
                 }
             }
@@ -184,15 +218,17 @@ struct ContentView: View {
     }
     private func detail(_ profile: AppProfile) -> some View {
         VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 18) {
+            HStack(spacing: 16) {
                 AppTile(name: profile.name, size: 64, executable: try? model.store.executableURL(for: profile))
+                    .onDrag { model.dragShortcutProvider(for: profile) }
+                    .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(profile.name).font(.largeTitle.weight(.bold))
+                    Text(profile.name).font(.largeTitle.weight(.bold)).lineLimit(2)
                     Label(model.selectedBusy ? "In use" : profile.executablePath == nil ? "Setup needed" : "Installed",
                           systemImage: model.selectedBusy ? "circle.dotted" : profile.executablePath == nil ? "exclamationmark.circle" : "checkmark.circle")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if model.selectedBusy {
                     if model.stoppable.contains(profile.id) { Button("Stop…", role: .destructive) { confirmStop = profile }.buttonStyle(.bordered) }
                 } else {
@@ -207,14 +243,19 @@ struct ContentView: View {
             Surface {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("App Tools", systemImage: "wrench.and.screwdriver").font(.headline)
-                    HStack(spacing: 12) {
+                    WrappingHStack(spacing: 10, lineSpacing: 10) {
                         Button { model.install(profile) } label: { Label("Run Installer…", systemImage: "square.and.arrow.down") }.disabled(model.selectedBusy)
                         Button { model.reveal(model.store.prefixURL(for: profile).appendingPathComponent("drive_c")) } label: { Label("Open C: Drive", systemImage: "folder") }
                         Button { model.runTool(profile, tool: "winecfg") } label: { Label("Windows Settings", systemImage: "gearshape") }.disabled(model.selectedBusy)
+                        Button { model.addToDock(profile) } label: { Label("Add to Dock", systemImage: "dock.rectangle") }.disabled(profile.executablePath == nil)
+                        Button { model.revealShortcut(profile) } label: { Label("Show Shortcut", systemImage: "arrow.up.forward.app") }.disabled(profile.executablePath == nil)
                     }.buttonStyle(.bordered)
+                    if profile.executablePath != nil {
+                        Text("Tip: Drag this app’s icon onto your macOS Dock, or click Add to Dock, for a one-click launcher.").font(.caption).foregroundStyle(.secondary)
+                    }
                     Divider()
                     DisclosureGroup("Launch Settings") {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 14) {
                             HStack {
                                 Picker("Program", selection: Binding(get: { profile.executablePath ?? "" }, set: { model.chooseExecutable($0) })) {
                                     Text("Choose an executable…").tag("")
@@ -225,6 +266,50 @@ struct ContentView: View {
                             }
                             LabeledContent("Runtime", value: URL(fileURLWithPath: profile.runtimePath).pathComponents.first(where: { $0.hasSuffix(".app") }) ?? "Wine")
                             Text("This app keeps its original runtime when you add another engine.").font(.caption).foregroundStyle(.secondary)
+                            Divider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Window & Display (Wine Mac Driver)").font(.subheadline.weight(.medium))
+                                Toggle("Use native macOS window frame (Decorated)", isOn: Binding(
+                                    get: { model.macDriverSettings.decorated },
+                                    set: { next in
+                                        var updated = model.macDriverSettings
+                                        updated.decorated = next
+                                        model.applyMacDriverSettings(profile, settings: updated)
+                                    }
+                                )).disabled(model.selectedBusy)
+                                Toggle("Retina HiDPI mode (RetinaMode)", isOn: Binding(
+                                    get: { model.macDriverSettings.retinaMode },
+                                    set: { next in
+                                        var updated = model.macDriverSettings
+                                        updated.retinaMode = next
+                                        model.applyMacDriverSettings(profile, settings: updated)
+                                    }
+                                )).disabled(model.selectedBusy)
+                                Text("Changes apply on next launch. Windows apps that draw their own custom borderless window frame may still limit macOS window managers like Rectangle.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Divider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Network & Gateway Check").font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    Button { model.checkNetwork(profile) } label: {
+                                        Label(model.networkChecking ? "Checking…" : "Check Network", systemImage: "network")
+                                    }.buttonStyle(.bordered).disabled(model.networkChecking)
+                                }
+                                if let report = model.networkReport {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ForEach(report.summaryLines, id: \.self) { line in
+                                            Text("• " + line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        if let issue = report.tallyGatewayIssue {
+                                            Button("Switch Gateway to \(issue.recommendedValue)…") {
+                                                confirmGatewayFix = profile
+                                            }.buttonStyle(.borderedProminent).controlSize(.small).disabled(model.selectedBusy)
+                                        }
+                                    }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
                         }.padding(.top, 12)
                     }.font(.callout)
                 }
@@ -263,7 +348,7 @@ struct ContentView: View {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Uninstall a Windows program, or permanently delete this app and all files in its environment.").font(.callout).foregroundStyle(.secondary)
-                        HStack {
+                        WrappingHStack(spacing: 10, lineSpacing: 10) {
                             Button("Uninstall Program…", role: .destructive) { confirmUninstall = profile }.disabled(model.selectedBusy)
                             Button("Delete App…", role: .destructive) { confirmDelete = profile }.disabled(model.selectedBusy)
                         }.buttonStyle(.bordered)

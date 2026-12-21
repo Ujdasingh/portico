@@ -10,6 +10,8 @@ final class AppModel: ObservableObject {
         didSet {
             if oldValue != selectedID {
                 backups = []; executables = []; latestLog = nil
+                networkReport = nil; networkChecking = false
+                macDriverSettings = WineService.MacDriverWindowSettings()
                 detailsLoading = selectedID != nil
             }
         }
@@ -40,8 +42,17 @@ final class AppModel: ObservableObject {
     @Published var logText = ""
     @Published var storageFailed = false
     @Published var storageLoading = true
+    @Published var networkReport: NetworkDiagnosticReport?
+    @Published var networkChecking = false
+    @Published var macDriverSettings = WineService.MacDriverWindowSettings()
+    @Published var gstTools = GSTHostTools(nodePath: nil, innoextractPath: nil, unzipPath: nil)
+    @Published var gstInstallInfo: GSTOfflineInstallInfo?
+    @Published var gstSession: GSTOfflineRunningSession?
+    @Published var gstBusy: String?
+    private var pendingShortcutLaunchID: UUID?
     let store: LibraryStore
     let service: WineService
+    let gstService: GSTOfflineService
     private var librarySession: LibrarySession?
 
     init() {
@@ -52,6 +63,7 @@ final class AppModel: ObservableObject {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Portico")
         store = LibraryStore(location: root)
         service = WineService(store: store)
+        gstService = GSTOfflineService(libraryRoot: root)
         let library = store
         Task {
             do {
@@ -69,10 +81,16 @@ final class AppModel: ObservableObject {
                     addRuntime(runtime); preferredRuntime = runtime.url.path
                 }
                 storageLoading = false
+                let requestedLaunch = pendingShortcutLaunchID
+                pendingShortcutLaunchID = nil
                 for profile in activeProfiles {
+                    if profile.id == requestedLaunch { continue }
                     perform(profile, status: "Checking previous session…", canStop: true) {
                         try await self.service.waitForExistingSession(profile: profile)
                     }
+                }
+                if let requestedLaunch {
+                    openFromShortcut(profileID: requestedLaunch)
                 }
             } catch {
                 storageLoading = false; storageFailed = true
@@ -89,6 +107,154 @@ final class AppModel: ObservableObject {
         guard !storageFailed, !storageLoading else { return false }
         do { try store.save(profiles); return true }
         catch { self.error = "Could not save the library: \(error.localizedDescription)"; return false }
+    }
+    func openFromShortcut(profileID: UUID) {
+        if storageLoading {
+            pendingShortcutLaunchID = profileID
+            return
+        }
+        guard !storageFailed else { return }
+        guard let profile = profiles.first(where: { $0.id == profileID }) else {
+            self.error = "That Dock shortcut points to an app that is no longer in your Portico library."
+            return
+        }
+        selectedID = profile.id
+        if operations[profile.id] != nil {
+            activateRunningWineApp()
+            notice = "\(profile.name) is already running."
+            return
+        }
+        guard profile.executablePath != nil else {
+            notice = "\(profile.name) needs an executable selected before it can launch."
+            return
+        }
+        launch(profile)
+    }
+    private func activateRunningWineApp() {
+        for app in NSWorkspace.shared.runningApplications {
+            let name = (app.localizedName ?? "").lowercased()
+            if name.contains("wine") || (app.executableURL?.path.lowercased().contains("wine") ?? false) {
+                app.activate(options: [.activateAllWindows])
+                return
+            }
+        }
+    }
+    func ensureShortcut(for profile: AppProfile) throws -> URL {
+        let executable = try? store.executableURL(for: profile)
+        let fallbackIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        let porticoBundle = Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? Bundle.main.bundleURL : nil
+        return try AppShortcut.createOrUpdate(
+            profile: profile,
+            executable: executable,
+            porticoAppURL: porticoBundle,
+            fallbackIconURL: fallbackIcon
+        )
+    }
+    func dragShortcutProvider(for profile: AppProfile) -> NSItemProvider {
+        guard profile.executablePath != nil else { return NSItemProvider() }
+        do {
+            let url: URL
+            if let existing = AppShortcut.existingShortcutURL(for: profile.id),
+               FileManager.default.fileExists(atPath: existing.path) {
+                url = existing
+            } else {
+                url = try ensureShortcut(for: profile)
+            }
+            return NSItemProvider(contentsOf: url) ?? NSItemProvider(object: url as NSURL)
+        } catch {
+            self.error = error.localizedDescription
+            return NSItemProvider()
+        }
+    }
+    func addToDock(_ profile: AppProfile) {
+        guard profile.executablePath != nil else {
+            self.error = "Choose the app's executable before creating a Dock shortcut."
+            return
+        }
+        let executable = try? store.executableURL(for: profile)
+        let fallbackIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        let porticoBundle = Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? Bundle.main.bundleURL : nil
+        Task {
+            do {
+                let (url, added) = try await Task.detached(priority: .userInitiated) {
+                    let shortcutURL = try AppShortcut.createOrUpdate(
+                        profile: profile,
+                        executable: executable,
+                        porticoAppURL: porticoBundle,
+                        fallbackIconURL: fallbackIcon
+                    )
+                    let added = try AppShortcut.addToDock(bundleURL: shortcutURL)
+                    return (shortcutURL, added)
+                }.value
+                notice = added
+                    ? "Added \(profile.name) to your Dock (\(url.lastPathComponent)). Clicking it opens \(profile.name) through Portico."
+                    : "\(profile.name) is already in your Dock (shortcut refreshed at ~/Applications/Portico Apps)."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    func revealShortcut(_ profile: AppProfile) {
+        guard profile.executablePath != nil else {
+            self.error = "Choose the app's executable before creating a shortcut."
+            return
+        }
+        let executable = try? store.executableURL(for: profile)
+        let fallbackIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        let porticoBundle = Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? Bundle.main.bundleURL : nil
+        Task {
+            do {
+                let shortcutURL = try await Task.detached(priority: .userInitiated) {
+                    try AppShortcut.createOrUpdate(
+                        profile: profile,
+                        executable: executable,
+                        porticoAppURL: porticoBundle,
+                        fallbackIconURL: fallbackIcon
+                    )
+                }.value
+                NSWorkspace.shared.activateFileViewerSelecting([shortcutURL])
+                notice = "Shortcut ready at ~/Applications/Portico Apps/\(shortcutURL.lastPathComponent). Drag it to your Dock or launch it from Spotlight."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    func checkNetwork(_ profile: AppProfile) {
+        guard !networkChecking else { return }
+        networkChecking = true
+        let store = self.store
+        Task {
+            let report = await Task.detached(priority: .userInitiated) {
+                NetworkDiagnostics.run(profile: profile, store: store)
+            }.value
+            guard selectedID == profile.id else { return }
+            networkReport = report
+            networkChecking = false
+        }
+    }
+    func fixTallyGatewayHost(_ profile: AppProfile) {
+        guard let issue = networkReport?.tallyGatewayIssue, operations[profile.id] == nil else { return }
+        Task {
+            do {
+                let backup = try await Task.detached(priority: .userInitiated) {
+                    try NetworkDiagnostics.fixTallyGatewayToLocalhost(issue: issue)
+                }.value
+                notice = "Updated Tally Gateway Server to \(issue.recommendedValue). Backup saved at \(backup.lastPathComponent)."
+                checkNetwork(profile)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    func applyMacDriverSettings(_ profile: AppProfile, settings: WineService.MacDriverWindowSettings) {
+        perform(profile, status: "Updating Wine window settings…") {
+            let result = try await self.service.applyMacDriverSettings(profile: profile, settings: settings)
+            self.handle(result, profile: profile)
+            if result.exitCode == 0 {
+                self.macDriverSettings = settings
+                self.notice = "Saved macOS window settings for \(profile.name). Relaunch the app for changes to take effect."
+            }
+        }
     }
     func refreshRuntimes() {
         let found = WineService.detectRuntimes(extraRoot: store.rootURL.appendingPathComponent("Runtimes"))
@@ -210,6 +376,7 @@ final class AppModel: ObservableObject {
     func deleteApp(_ profile: AppProfile) {
         perform(profile, status: "Deleting app and local files…") {
             try await self.service.deleteApp(profile: profile)
+            AppShortcut.remove(for: profile.id)
             let previous = self.profiles
             self.profiles.removeAll { $0.id == profile.id }
             guard self.save() else {
@@ -273,8 +440,9 @@ final class AppModel: ObservableObject {
         do {
             let nextBackups = try await service.snapshots(profile: profile)
             let nextExecutables = try await service.discoverExecutables(profile: profile)
+            let nextMacDriver = await service.readMacDriverSettings(profile: profile)
             guard !Task.isCancelled, detailsRequest == request, selectedID == profile.id else { return }
-            backups = nextBackups; executables = nextExecutables; findLatestLog(profile)
+            backups = nextBackups; executables = nextExecutables; macDriverSettings = nextMacDriver; findLatestLog(profile)
         } catch {
             guard !Task.isCancelled, detailsRequest == request, selectedID == profile.id else { return }
             backups = []; executables = []
@@ -321,4 +489,104 @@ final class AppModel: ObservableObject {
     }
     func openLog() { if let profile = selected { findLatestLog(profile) }; logText = latestLog.map { WineService.tail($0) } ?? ""; showLog = true }
     func reveal(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    // MARK: - Managed GST Returns Offline Tool
+    func refreshGSTStatus() {
+        let gst = gstService
+        Task {
+            let (tools, info, session) = await Task.detached(priority: .userInitiated) {
+                (GSTOfflineService.detectHostTools(), gst.installInfo(), gst.runningSession)
+            }.value
+            gstTools = tools
+            gstInstallInfo = info
+            gstSession = session
+        }
+    }
+
+    func importGSTOffline() {
+        guard gstBusy == nil, gstSession == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import GST Returns Offline Tool"
+        panel.message = "Choose the official GST Returns Offline Tool .zip archive or .exe installer from gst.gov.in. Portico unpacks it locally without changing vendor files or existing apps."
+        panel.allowedContentTypes = [UTType.zip, UTType(filenameExtension: "exe")!]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        gstBusy = "Unpacking official GST Offline Tool…"
+        let gst = gstService
+        Task {
+            do {
+                let info = try await Task.detached(priority: .userInitiated) {
+                    try gst.install(from: url)
+                }.value
+                gstInstallInfo = info
+                gstTools = GSTOfflineService.detectHostTools()
+                gstBusy = nil
+                let ver = info.detectedVersion.map { " (\($0))" } ?? ""
+                let digest = info.sourceSHA256.map { " · SHA-256 \($0.prefix(12))…" } ?? ""
+                notice = "GST Returns Offline Tool\(ver) imported\(digest). Existing saved GST data was preserved."
+            } catch {
+                gstBusy = nil
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func startGSTOffline(openInBrowser: Bool = true) {
+        guard gstBusy == nil else { return }
+        if let existing = gstService.runningSession {
+            gstSession = existing
+            if openInBrowser { NSWorkspace.shared.open(existing.url) }
+            return
+        }
+        gstBusy = "Starting local GST server on 127.0.0.1…"
+        let gst = gstService
+        Task {
+            do {
+                let session = try await gst.start()
+                gstSession = session
+                latestLog = session.logURL
+                gstBusy = nil
+                notice = "GST Offline Tool running locally on 127.0.0.1:\(session.port) (not exposed to LAN)."
+                if openInBrowser { NSWorkspace.shared.open(session.url) }
+            } catch {
+                gstSession = gst.runningSession
+                latestLog = gst.logURL
+                gstBusy = nil
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func stopGSTOffline() {
+        guard gstBusy == nil else { return }
+        gstBusy = "Stopping local GST server…"
+        let gst = gstService
+        Task {
+            await gst.stop()
+            gstSession = nil
+            gstBusy = nil
+            notice = "Local GST Offline Tool server stopped."
+        }
+    }
+
+    func stopGSTOfflineSync() {
+        gstService.stopSync()
+        gstSession = nil
+    }
+
+    func openGSTInBrowser() {
+        guard let url = gstSession?.url else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openGSTLog() {
+        latestLog = gstService.logURL
+        logText = WineService.tail(gstService.logURL)
+        showLog = true
+    }
+
+    func revealGSTFolder(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
 }

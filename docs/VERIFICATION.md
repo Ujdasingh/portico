@@ -120,3 +120,30 @@ Design references: [Apple sidebars](https://developer.apple.com/design/human-int
 - All 32 tests passed, including routing boundaries, search and official-link checks. Release build and ad hoc signature verification passed. These tests do not establish compatibility with government software.
 - Installed in Applications. Manually checked light-mode layout, ITR handoff, acknowledgement gating, cancellation and FVU search/icon. No utility installer or portal signing operation was run.
 - Library metadata checksum unchanged after installation and UI verification. Tally was not launched, stopped, reconfigured or used for testing.
+
+## 0.7.0 resizable window, Dock shortcuts, and network diagnostics — 21 December 2026
+
+- **Network & Tally Gateway Server diagnosis (read-only + isolated `/tmp` prefix):**
+  - Verified outbound internet passes through Portico/Wine (`wine ping www.tallysolutions.com` and `wine ping licensing.tallysolutions.com` both succeeded, 34 ms, 0% loss; macOS Application Firewall disabled; no system HTTP/HTTPS proxy).
+  - Found the cause of TallyPrime dropping to EDU mode and reporting `Activation/reactivation failed due to Gateway Server installation`: `tally.ini` pointed to `Tally Gateway Server=MACBOOKPRO:9999`, while the Mac's current hostname had changed. Neither the stale hostname nor the bare computer name without `.local` resolves via macOS `getaddrinfo()`, and Wine on macOS does not use `drive_c/windows/system32/drivers/etc/hosts` for resolution. `localhost` (`127.0.0.1`) resolves normally.
+  - Added read-only `NetworkDiagnostics` and a confirmed, backup-first `Switch Gateway to localhost` action in Launch Settings (did NOT auto-modify live TallyPrime 5.1 `tally.ini`).
+- **Window resizing & Rectangle compatibility:**
+  - Lowered Portico's minimum window frame from `900×650` to `480×420` (allowing Rectangle.app to snap Portico to Left/Right Half `756 pt`, Thirds, Quarters, and custom sizes on a 14" MacBook Pro) and wrapped App Tools buttons with a native SwiftUI `WrappingHStack` plus flexible sheet widths.
+  - Added per-app Wine Mac Driver (`HKCU\Software\Wine\Mac Driver`) `Decorated` and `RetinaMode` controls in Launch Settings. Note: Windows apps that draw custom borderless frames (such as TallyPrime) may still restrict macOS window managers; live Rectangle snapping on TallyPrime's Wine window is not yet verified.
+- **CrossOver-style Dock shortcuts & drag-to-Dock:**
+  - Registered the `portico://launch/<UUID>` URL scheme in `Info.plist` and handled cold-start, warm-start, and already-running cases in `AppDelegate` / `AppModel`.
+  - Added `AppShortcut` (`Sources/PorticoCore/AppShortcut.swift`) to build signed native macOS `.app` launchers in `~/Applications/Portico Apps/<Name>.app` with each app's real extracted icon encoded into `.icns`.
+  - Added `.onDrag` on app icons (sidebar, All Apps cards, detail header) plus **Add to Dock** and **Show Shortcut** buttons and context menu items; deleting an app cleans up its shortcut bundle.
+- **Managed Local GST Returns Offline Tool runner & CA workflow updates:**
+  - Verified on a fresh isolated extraction of official `gst.zip` (SHA-256 `f0a7d6f66bf71b30e9ecd045a664dda428c8fac239f51127d656e6faac60e312`, v3.2.4) that Nil Rated entries persist to disk while GSTN's own `public/pages/returns/preview.html` intentionally omits Nil Rated and Documents Issued from View Summary counts.
+  - Diagnosed an upstream async race in GSTN's `service/offline.js` (`mkdirp(single_dir, cb)` followed immediately by `fs.writeFile(...)` outside the callback), which caused `ENOENT` and `ReferenceError: callback is not defined` on `/generateFile` under Node 25 + APFS.
+  - Implemented `GSTOfflineService` (`Sources/PorticoCore/GSTOfflineService.swift`) with a Portico-generated preload (`portico-gst-preload.cjs`) that enforces `127.0.0.1` loopback binding and creates missing parent directories under `public/` synchronously before `fs.writeFile`, leaving all vendor files unmodified and preserving saved `userData`/`generatedFile` across updates.
+  - Verified full dummy cycle end-to-end on unmodified GST v3.2.4: B2B + Nil Rated save (`200 OK`), View Summary (`200 OK`, `count: 1`, CGST `90`, SGST `90`), JSON generation (`200 OK`, valid `returns_21122026_R1_27AAAAA0000A1Z2_offline.json` containing `INV001`), and server restart + reopen (`200 OK`). Portal upload, DSC signing, and Excel template workflows remain unverified separately.
+  - Inspected official ITR Mac 1.2.5 DMG (`ITDe-Filing-2026.app`, read-only): confirmed native `arm64` binary shipped with an upstream ad-hoc linker signature (`Identifier=a.out`, `TeamIdentifier=not set`, `Sealed Resources=none`); no signature stripping or Gatekeeper bypass performed.
+- **Redesigned macOS app icon (`scripts/make-icon.swift` → `Resources/AppIcon.icns`):**
+  - Replaced the placeholder icon with a macOS-proportioned architectural gateway squircle rendered at all sizes (16×16 through 512×512@2x) and visually verified at 512px.
+- **Verification:**
+  - All 44 unit tests pass (32 prior + 6 in `ShortcutAndNetworkTests` + 6 new in `GSTOfflineServiceTests`: app validation/version detection, loopback & scoped-directory preload assertions, folder import preserving saved data & rejecting invalid sources, loopback port allocation, live start/health-check/preload export-dir creation/stop, and refusal without install or Node).
+  - Release build (`./scripts/build.sh`) and `codesign --verify --deep --strict dist/Portico.app` passed.
+  - Fixed `scripts/sync-handoff.py` ignore patterns (`itr-prefix`, `gst-prefix`) so `node_modules/global-prefix` is no longer stripped from handoff snapshots.
+  - **Not yet verified:** `/Applications/Portico.app` replacement is pending quitting the open idle `/Applications/Portico.app` window; live Rectangle snap check, live Dock drag/click launch, in-app GST UI click-through, and live TallyPrime activation after switching `tally.ini` to `localhost:9999` remain to be tested by the user. No live Tally files, licences, or `.portico-data` metadata were modified.

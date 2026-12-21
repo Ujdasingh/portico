@@ -2,7 +2,7 @@
 
 A native macOS workspace for Windows business applications, powered by Wine.
 
-Portico manages installation, launch settings, separate Windows environments, local logs, and recovery snapshots. TallyPrime is the first tested application family. **Version 0.6 is a development preview, not a certified production accounting environment.**
+Portico manages installation, launch settings, separate Windows environments, local logs, and recovery snapshots. TallyPrime is the first tested application family. **Version 0.7 is a development preview, not a certified production accounting environment.**
 
 ## Features
 
@@ -15,6 +15,8 @@ Portico manages installation, launch settings, separate Windows environments, lo
 - Per-environment operation locks and a library lifetime lock to prevent conflicting app instances.
 - Reconnection to Windows sessions left running after Portico exits.
 - Local session logs with readable diagnostics and scoped process shutdown.
+- One-click Dock shortcuts (`~/Applications/Portico Apps/*.app` with each Windows app's extracted icon, draggable directly to the macOS Dock) via the `portico://launch/<id>` URL scheme.
+- Built-in network & Tally Gateway Server diagnostics and per-app Wine Mac Driver window controls (`Decorated` / `RetinaMode`).
 
 ## Requirements
 
@@ -85,4 +87,4 @@ Search filters both the sidebar and All Apps, with a clear no-results state. App
 
 ## CA & Government Tools
 
-Open **CA & Government Tools** in the sidebar for ITR, GST, Protean RPU/FVU, Excel utilities and MCA/DSC workflows. ITR and GST provide guided setup in separate trial environments; other workflows identify Java, Office or native signing requirements. Official links and pre-use checks are included. No government utility or signing workflow is verified in Portico yet. See [scope and sources](docs/CA-WORKFLOWS.md).
+Open **CA & Government Tools** in the sidebar for ITR, GST, Protean RPU/FVU, Excel utilities and MCA/DSC workflows. **GST — Returns Offline Tool** includes a managed local macOS runner that unpacks the official ZIP/EXE via `innoextract` and runs the unmodified app strictly on `127.0.0.1` via host Node.js (dummy B2B save, View Summary, JSON export and restart-reopen verified on v3.2.4; portal upload, DSC signing and Excel templates still require separate verification). ITR provides guided setup in a separate trial environment; other workflows identify Java, Office or native signing requirements. Official links and pre-use checks are included. See [scope and sources](docs/CA-WORKFLOWS.md).

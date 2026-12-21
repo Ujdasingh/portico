@@ -54,6 +54,6 @@ struct CompatibilityView: View {
                     }.padding(2)
                 }
             } else { ProgressView("Reading this Mac's configuration…").frame(maxWidth: .infinity, minHeight: 300) }
-        }.padding(26).frame(width: 780, height: 650).background(Palette.canvas)
+        }.padding(26).frame(minWidth: 480, idealWidth: 760, maxWidth: 860, minHeight: 460, idealHeight: 650).background(Palette.canvas)
     }
 }

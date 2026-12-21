@@ -207,6 +207,54 @@ public actor WineService {
         return result(code: code, log: log)
     }
 
+    public struct MacDriverWindowSettings: Equatable, Sendable {
+        public var decorated: Bool
+        public var retinaMode: Bool
+        public init(decorated: Bool = true, retinaMode: Bool = false) {
+            self.decorated = decorated
+            self.retinaMode = retinaMode
+        }
+    }
+
+    public func readMacDriverSettings(profile: AppProfile) -> MacDriverWindowSettings {
+        let userReg = store.prefixURL(for: profile).appendingPathComponent("user.reg")
+        guard let text = try? String(contentsOf: userReg, encoding: .utf8) else { return MacDriverWindowSettings() }
+        var settings = MacDriverWindowSettings()
+        var inMacDriver = false
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                inMacDriver = line.lowercased().hasPrefix("[software\\\\wine\\\\mac driver]")
+                continue
+            }
+            guard inMacDriver else { continue }
+            if line.hasPrefix("\"Decorated\"=") {
+                settings.decorated = !line.lowercased().contains("\"n\"")
+            } else if line.hasPrefix("\"RetinaMode\"=") {
+                settings.retinaMode = line.lowercased().contains("\"y\"")
+            }
+        }
+        return settings
+    }
+
+    public func applyMacDriverSettings(profile: AppProfile, settings: MacDriverWindowSettings) async throws -> RunResult {
+        let operationLock = try lock(profile); defer { busy.remove(profile.id); withExtendedLifetime(operationLock) {} }
+        let log = logURL(profile, action: "window-settings")
+        try await ensureIdle(profile, log: log)
+        try await initialize(profile, log: log)
+        let decoratedValue = settings.decorated ? "Y" : "N"
+        let retinaValue = settings.retinaMode ? "Y" : "N"
+        let code1 = try await run(profile, arguments: [
+            "reg", "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "Decorated", "/t", "REG_SZ", "/d", decoratedValue, "/f"
+        ], log: log, directory: store.prefixURL(for: profile), timeout: 30)
+        let code2 = try await run(profile, arguments: [
+            "reg", "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", retinaValue, "/f"
+        ], log: log, directory: store.prefixURL(for: profile), timeout: 30)
+        let waitCode = try await server(profile, arguments: ["-w"], log: log, timeout: 30)
+        let finalCode = code1 != 0 ? code1 : (code2 != 0 ? code2 : waitCode)
+        return result(code: finalCode, log: log)
+    }
+
     public func runTool(profile: AppProfile, tool: String) async throws -> RunResult {
         guard ["winecfg", "notepad"].contains(tool) else { throw PorticoError.message("Unknown Windows tool.") }
         let operationLock = try lock(profile); defer { busy.remove(profile.id); withExtendedLifetime(operationLock) {} }

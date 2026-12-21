@@ -7,12 +7,16 @@ final class CAWorkflowTests: XCTestCase {
             let workflow = try XCTUnwrap(CAWorkflow.catalog.first { $0.id == id })
             XCTAssertFalse(workflow.allowsWindowsTrial, "Do not offer Wine setup for unsupported Java, Office or signing workflows")
         }
-        for id in ["itr", "gst"] {
-            let workflow = try XCTUnwrap(CAWorkflow.catalog.first { $0.id == id })
-            XCTAssertTrue(workflow.allowsWindowsTrial)
-            XCTAssertTrue(workflow.trialNotes.contains("not verified"))
-            XCTAssertFalse(workflow.checks.isEmpty)
-        }
+        let itr = try XCTUnwrap(CAWorkflow.catalog.first { $0.id == "itr" })
+        XCTAssertTrue(itr.allowsWindowsTrial)
+        XCTAssertFalse(itr.allowsManagedGST)
+        XCTAssertTrue(itr.trialNotes.contains("not verified"))
+        let gst = try XCTUnwrap(CAWorkflow.catalog.first { $0.id == "gst" })
+        XCTAssertTrue(gst.allowsManagedGST)
+        XCTAssertFalse(gst.allowsWindowsTrial, "GST installer crashes under Wine; use the managed local runner")
+        XCTAssertTrue(gst.summary.contains("127.0.0.1"))
+        XCTAssertFalse(gst.checks.isEmpty)
+        XCTAssertEqual(CAWorkflow.catalog.filter(\.allowsManagedGST).map(\.id), ["gst"])
     }
     func testWorkflowSearchAndOfficialSources() {
         XCTAssertEqual(CAWorkflow.matching("  fVu  ").map(\.id), ["tds"])

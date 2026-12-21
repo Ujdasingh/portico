@@ -22,7 +22,7 @@ try:
     source = root/'.qa/government'
     if source.exists():
         shutil.copytree(source, diagnostics/'government', symlinks=True,
-                        ignore=shutil.ignore_patterns('*-prefix', 'itr-mounted', '__MACOSX'))
+                        ignore=shutil.ignore_patterns('itr-prefix', 'gst-prefix', 'itr-mounted', '__MACOSX'))
     for name in ['install-portico-update.py', 'ca-tests.log']:
         source = root/'.qa'/name
         if source.exists(): shutil.copy2(source, diagnostics/name)
