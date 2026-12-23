@@ -73,7 +73,7 @@ struct ContentView: View {
             Button("Back up tally.ini and update") { model.fixTallyGatewayHost(target); confirmGatewayFix = nil }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            if let issue = model.networkReport?.tallyGatewayIssue {
+            if let issue = model.networkReport?.tallyGatewayIssue ?? model.detectedGatewayIssue {
                 Text("Portico will save a backup copy of tally.ini and change only `Tally Gateway Server=\(issue.configuredHost):\(issue.configuredPort)` to `\(issue.recommendedValue)`. No licence or company files are modified.")
             } else {
                 Text("Portico will back up tally.ini and update only the Gateway Server host to localhost.")
@@ -127,8 +127,13 @@ struct ContentView: View {
                 Section("Windows Apps") {
                     ForEach(filteredProfiles) { profile in
                         HStack(spacing: 10) {
-                            AppTile(name: profile.name, size: 28, executable: try? model.store.executableURL(for: profile))
-                                .onDrag { model.dragShortcutProvider(for: profile) }
+                            AppTile(
+                                name: profile.name,
+                                size: 28,
+                                executable: try? model.store.executableURL(for: profile),
+                                shortcutURLProvider: profile.executablePath == nil ? nil : { model.dragShortcutURL(for: profile) },
+                                onClick: { model.selectedID = profile.id }
+                            )
                                 .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(profile.name).lineLimit(1)
@@ -180,17 +185,22 @@ struct ContentView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], spacing: 16) {
                     ForEach(filteredProfiles) { profile in
-                        Button { model.selectedID = profile.id } label: {
-                            VStack(alignment: .leading, spacing: 14) {
-                                AppTile(name: profile.name, size: 48, executable: try? model.store.executableURL(for: profile))
-                                    .onDrag { model.dragShortcutProvider(for: profile) }
-                                    .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
-                                Text(profile.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
-                                Text(model.operations[profile.id] != nil ? "In use" : "View app").font(.callout).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 14) {
+                            AppTile(
+                                name: profile.name,
+                                size: 48,
+                                executable: try? model.store.executableURL(for: profile),
+                                shortcutURLProvider: profile.executablePath == nil ? nil : { model.dragShortcutURL(for: profile) },
+                                onClick: { model.selectedID = profile.id }
+                            )
+                                .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
+                            Text(profile.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                            Text(model.operations[profile.id] != nil ? "In use" : "View app").font(.callout).foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                        .onTapGesture { model.selectedID = profile.id }
                         .contextMenu {
                             if profile.executablePath != nil {
                                 Button("Open") { model.launch(profile) }.disabled(model.operations[profile.id] != nil)
@@ -219,8 +229,12 @@ struct ContentView: View {
     private func detail(_ profile: AppProfile) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 16) {
-                AppTile(name: profile.name, size: 64, executable: try? model.store.executableURL(for: profile))
-                    .onDrag { model.dragShortcutProvider(for: profile) }
+                AppTile(
+                    name: profile.name,
+                    size: 64,
+                    executable: try? model.store.executableURL(for: profile),
+                    shortcutURLProvider: profile.executablePath == nil ? nil : { model.dragShortcutURL(for: profile) }
+                )
                     .help(profile.executablePath == nil ? profile.name : "Drag to the Dock for a one-click shortcut")
                 VStack(alignment: .leading, spacing: 6) {
                     Text(profile.name).font(.largeTitle.weight(.bold)).lineLimit(2)
@@ -239,6 +253,20 @@ struct ContentView: View {
             if let operation = model.operations[profile.id] {
                 HStack(spacing: 12) { ProgressView().controlSize(.small); Text(operation).font(.callout); Spacer() }
                     .padding(14).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            }
+            if let issue = model.detectedGatewayIssue ?? model.networkReport?.tallyGatewayIssue {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "network.badge.shield.half.filled").foregroundStyle(.orange).font(.title3)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Tally Gateway Server hostname mismatch").font(.headline)
+                        Text("tally.ini points to \(issue.configuredHost):\(issue.configuredPort), which cannot be resolved on this Mac. Close \(profile.name) cleanly, then switch it to \(issue.recommendedValue) (Portico saves a backup of tally.ini first).").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("Switch Gateway to \(issue.recommendedValue)…") {
+                            confirmGatewayFix = profile
+                        }.buttonStyle(.borderedProminent).controlSize(.small).disabled(model.selectedBusy)
+                    }
+                    Spacer()
+                }.padding(14).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.28)))
             }
             Surface {
                 VStack(alignment: .leading, spacing: 16) {

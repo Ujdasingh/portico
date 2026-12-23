@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
         didSet {
             if oldValue != selectedID {
                 backups = []; executables = []; latestLog = nil
-                networkReport = nil; networkChecking = false
+                networkReport = nil; networkChecking = false; detectedGatewayIssue = nil
                 macDriverSettings = WineService.MacDriverWindowSettings()
                 detailsLoading = selectedID != nil
             }
@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
     @Published var storageLoading = true
     @Published var networkReport: NetworkDiagnosticReport?
     @Published var networkChecking = false
+    @Published var detectedGatewayIssue: TallyGatewayIssue?
     @Published var macDriverSettings = WineService.MacDriverWindowSettings()
     @Published var gstTools = GSTHostTools(nodePath: nil, innoextractPath: nil, unzipPath: nil)
     @Published var gstInstallInfo: GSTOfflineInstallInfo?
@@ -76,6 +77,7 @@ final class AppModel: ObservableObject {
                 librarySession = loaded.0
                 profiles = loaded.1
                 selectedID = activeProfiles.first?.id
+                for profile in activeProfiles { prewarmShortcut(for: profile) }
                 refreshRuntimes()
                 if let configured = ProcessInfo.processInfo.environment["PORTICO_WINE"], let runtime = try? WineService.validateRuntime(at: URL(fileURLWithPath: configured)) {
                     addRuntime(runtime); preferredRuntime = runtime.url.path
@@ -150,20 +152,33 @@ final class AppModel: ObservableObject {
             fallbackIconURL: fallbackIcon
         )
     }
-    func dragShortcutProvider(for profile: AppProfile) -> NSItemProvider {
-        guard profile.executablePath != nil else { return NSItemProvider() }
+    func dragShortcutURL(for profile: AppProfile) -> URL? {
+        guard profile.executablePath != nil else { return nil }
         do {
-            let url: URL
             if let existing = AppShortcut.existingShortcutURL(for: profile.id),
                FileManager.default.fileExists(atPath: existing.path) {
-                url = existing
-            } else {
-                url = try ensureShortcut(for: profile)
+                return existing
             }
-            return NSItemProvider(contentsOf: url) ?? NSItemProvider(object: url as NSURL)
+            return try ensureShortcut(for: profile)
         } catch {
             self.error = error.localizedDescription
-            return NSItemProvider()
+            return nil
+        }
+    }
+    func prewarmShortcut(for profile: AppProfile) {
+        guard profile.executablePath != nil else { return }
+        if let existing = AppShortcut.existingShortcutURL(for: profile.id),
+           FileManager.default.fileExists(atPath: existing.path) { return }
+        let executable = try? store.executableURL(for: profile)
+        let fallbackIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        let porticoBundle = Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? Bundle.main.bundleURL : nil
+        Task.detached(priority: .utility) {
+            _ = try? AppShortcut.createOrUpdate(
+                profile: profile,
+                executable: executable,
+                porticoAppURL: porticoBundle,
+                fallbackIconURL: fallbackIcon
+            )
         }
     }
     func addToDock(_ profile: AppProfile) {
@@ -233,13 +248,14 @@ final class AppModel: ObservableObject {
         }
     }
     func fixTallyGatewayHost(_ profile: AppProfile) {
-        guard let issue = networkReport?.tallyGatewayIssue, operations[profile.id] == nil else { return }
+        guard let issue = networkReport?.tallyGatewayIssue ?? detectedGatewayIssue, operations[profile.id] == nil else { return }
         Task {
             do {
                 let backup = try await Task.detached(priority: .userInitiated) {
                     try NetworkDiagnostics.fixTallyGatewayToLocalhost(issue: issue)
                 }.value
-                notice = "Updated Tally Gateway Server to \(issue.recommendedValue). Backup saved at \(backup.lastPathComponent)."
+                detectedGatewayIssue = nil
+                notice = "Updated Tally Gateway Server to \(issue.recommendedValue). Backup saved at \(backup.lastPathComponent). Relaunch \(profile.name) to connect."
                 checkNetwork(profile)
             } catch {
                 self.error = error.localizedDescription
@@ -441,8 +457,13 @@ final class AppModel: ObservableObject {
             let nextBackups = try await service.snapshots(profile: profile)
             let nextExecutables = try await service.discoverExecutables(profile: profile)
             let nextMacDriver = await service.readMacDriverSettings(profile: profile)
+            let prefixURL = store.prefixURL(for: profile)
+            let gatewayIssue = await Task.detached(priority: .utility) {
+                NetworkDiagnostics.inspectTallyGateway(prefixURL: prefixURL)
+            }.value
             guard !Task.isCancelled, detailsRequest == request, selectedID == profile.id else { return }
-            backups = nextBackups; executables = nextExecutables; macDriverSettings = nextMacDriver; findLatestLog(profile)
+            backups = nextBackups; executables = nextExecutables; macDriverSettings = nextMacDriver; detectedGatewayIssue = gatewayIssue; findLatestLog(profile)
+            prewarmShortcut(for: profile)
         } catch {
             guard !Task.isCancelled, detailsRequest == request, selectedID == profile.id else { return }
             backups = []; executables = []
